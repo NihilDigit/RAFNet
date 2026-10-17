@@ -1,6 +1,6 @@
-# Revised-paper experiments
+# Paper experiments
 
-Run commands from the repository root. The revised NCST protocol uses four target
+Run commands from the repository root. The NCST protocol uses four target
 behaviors plus the auxiliary Null label. Training uses five outputs, and model
 selection uses validation F4 with the fixed target set `[0, 1, 2, 4]`.
 
@@ -27,7 +27,7 @@ python prism/scripts/train.py --model paper/rafnet --seeds 41,42,43,44,45 --gpu 
 
 These use the existing training driver, 100 epochs, AdamW, and validation-based
 checkpoint selection. Outputs go to `results/paper/<model>/seed_<seed>/`.
-The revision experiments used Python 3.12 and PyTorch 2.8 with CUDA 12.8.
+The experiments used Python 3.12 and PyTorch 2.8 with CUDA 12.8.
 The original `pixi.toml` describes the Linux v1 environment; it is not a lockfile
 for this newer experiment environment.
 
