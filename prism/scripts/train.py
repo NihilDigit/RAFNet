@@ -32,8 +32,9 @@ from prism.training import OPTIMIZERS, SCHEDULERS, evaluate, train_one_epoch  # 
 from prism.utils import load_config  # noqa: E402
 
 # numpy>=2 renamed numpy.core -> numpy._core; our pkl features still reference the old path.
-sys.modules["numpy._core"] = np.core
-sys.modules["numpy._core._multiarray_umath"] = np.core._multiarray_umath
+if int(np.__version__.split(".")[0]) < 2:
+    sys.modules["numpy._core"] = np.core
+    sys.modules["numpy._core._multiarray_umath"] = np.core._multiarray_umath
 
 
 def apply_mixup_loss(
@@ -147,7 +148,9 @@ Examples:
         "--model",
         type=str,
         required=True,
-        choices=sorted(OFFICIAL_MODELS),
+        choices=sorted(OFFICIAL_MODELS | {
+            f"paper/{path.stem}" for path in (ROOT_DIR / "prism/configs/paper").glob("*.yaml")
+        }),
         help="Model name to train",
     )
     parser.add_argument(
@@ -235,15 +238,27 @@ def infer_null_class_idx(label_names: list[str]) -> int | None:
 
 
 def build_dataloader(
-    entry: Dict[str, Any], batch_size: int, shuffle: bool, num_workers: int = 4
+    entry: Dict[str, Any], batch_size: int, shuffle: bool, num_workers: int = 4,
+    whole_images: bool = False,
+    generator: torch.Generator | None = None,
 ) -> Tuple[Any, DataLoader]:
     dataset = DATASETS.build(entry["name"], **entry.get("params", {}))
+    if whole_images:
+        from prism.data.image_batches import WholeImageBatchSampler
+
+        if dataset.image_ids is None:
+            raise ValueError("Whole-image batches require metadata.img_paths")
+        loader = DataLoader(dataset, batch_sampler=WholeImageBatchSampler(
+            dataset.image_ids, batch_size, shuffle
+        ), num_workers=num_workers, pin_memory=True)
+        return dataset, loader
     loader = DataLoader(
         dataset,
         batch_size=batch_size,
         shuffle=shuffle,
         num_workers=num_workers,
         pin_memory=True,
+        generator=generator,
     )
 
     print(f"  Loaded {len(dataset)} samples from {entry['params']['features_path']}")
@@ -311,6 +326,9 @@ def prepare_loss(
 def validate_config(cfg: Dict[str, Any]) -> None:
     """Ensure model/dataset modalities and input_dims agree."""
     model_modalities = cfg["model"]["params"].get("modalities", [])
+    selection = cfg.get("training", {}).get("selection_metric")
+    if selection is not None and selection not in {"macro_f1", "macro_f1_no_null", "macro_f1_non_null_fixed"}:
+        raise ValueError(f"Unknown validation selection metric: {selection}")
     model_input_dims = cfg["model"]["params"].get("input_dims", [])
 
     if len(model_modalities) != len(model_input_dims):
@@ -338,6 +356,8 @@ def train_single_seed(
     config_path_used: str,
 ) -> Dict[str, Any]:
     """Train one seed end-to-end and return the final results dict."""
+    if torch.cuda.is_available() and torch.cuda.device_count() == 0:
+        raise RuntimeError("CUDA availability and visible-device count disagree; remove the CUDA_VISIBLE_DEVICES override")
     set_seed(seed)
     device = torch.device(f"cuda:{args.gpu}" if torch.cuda.is_available() else "cpu")
 
@@ -354,22 +374,29 @@ def train_single_seed(
         yaml.dump(cfg, f, default_flow_style=False)
 
     print("=== Loading Datasets ===")
+    whole_images = cfg["training"].get("whole_images", False)
+    if cfg["model"]["name"] == "strict_context_graph_fusion_classifier" and not whole_images:
+        raise ValueError("Strict spatial training and evaluation require whole_images=true")
     train_dataset, train_loader = build_dataloader(
         cfg["datasets"]["train"],
         batch_size=cfg["training"]["batch_size"],
         shuffle=True,
+        whole_images=whole_images,
         num_workers=cfg["training"].get("num_workers", 4),
+        generator=torch.Generator().manual_seed(seed) if cfg["training"].get("independent_data_order", False) else None,
     )
     val_dataset, val_loader = build_dataloader(
         cfg["datasets"]["val"],
         batch_size=cfg["training"]["batch_size"],
         shuffle=False,
+        whole_images=whole_images,
         num_workers=cfg["training"].get("num_workers", 4),
     )
     test_dataset, test_loader = build_dataloader(
         cfg["datasets"]["test"],
         batch_size=cfg["training"]["batch_size"],
         shuffle=False,
+        whole_images=whole_images,
         num_workers=cfg["training"].get("num_workers", 4),
     )
 
@@ -379,8 +406,8 @@ def train_single_seed(
         cfg, train_labels, cfg["training"]["label_names"]
     )
     null_class_idx = infer_null_class_idx(cfg["training"]["label_names"])
-    primary_metric_key = "macro_f1_no_null" if null_class_idx is not None else "macro_f1"
-    primary_metric_name = "Macro F1(no-null)" if null_class_idx is not None else "Macro F1"
+    primary_metric_key = cfg["training"].get("selection_metric", "macro_f1_no_null" if null_class_idx is not None else "macro_f1")
+    primary_metric_name = primary_metric_key
     print(f"Loss function: {cfg.get('loss', {}).get('name', 'focal')}")
     print(f"Focal gamma: {loss_metadata['focal_gamma']}")
     if class_weights is not None:
@@ -407,6 +434,7 @@ def train_single_seed(
         "hybrid_fusion_classifier",
         "disentangled_gated_fusion_classifier",
         "context_graph_fusion_classifier",
+        "strict_context_graph_fusion_classifier",
         "disentangled_spatial_graph_fusion_classifier",
         "class_conditioned_spatial_gated_fusion_classifier",
     ]
@@ -444,7 +472,7 @@ def train_single_seed(
             print(f"  [!] Warning: mixup_alpha={mixup_alpha} > 1.0 is uncommon (recommended: 0.1-0.4)")
 
     print("\n=== Training ===")
-    best_val_macro_f1_no_null = 0.0
+    best_val_score = float("-inf")
     best_epoch = 0
     training_history = {"train": [], "val": []}
 
@@ -498,7 +526,7 @@ def train_single_seed(
 
         if scheduler is not None:
             if hasattr(scheduler, "step"):
-                scheduler.step(val_metrics.get(primary_metric_key, 0.0))
+                scheduler.step(val_metrics[primary_metric_key])
 
         train_record = {
             "epoch": epoch + 1,
@@ -510,6 +538,7 @@ def train_single_seed(
             "loss": val_metrics.get("loss", 0.0),
             "macro_f1": val_macro_f1,
             "macro_f1_no_null": val_macro_f1_no_null,
+            "macro_f1_non_null_fixed": val_metrics["macro_f1_non_null_fixed"],
             "accuracy": val_accuracy,
             "accuracy_no_null": val_accuracy_no_null,
         }
@@ -524,15 +553,15 @@ def train_single_seed(
             f"Val Acc: {val_accuracy:.2f}%"
         )
 
-        current_metric = val_metrics.get(primary_metric_key, 0.0)
-        if current_metric > best_val_macro_f1_no_null:
-            best_val_macro_f1_no_null = current_metric
+        current_metric = val_metrics[primary_metric_key]
+        if current_metric > best_val_score:
+            best_val_score = current_metric
             best_epoch = epoch + 1
             model_path = output_dir / "best_model.pth"
             torch.save(model.state_dict(), model_path)
             print(
                 "  [OK] Best model updated: "
-                f"Macro F1(no-null)={best_val_macro_f1_no_null:.4f}"
+                f"{primary_metric_key}={best_val_score:.4f}"
             )
 
     best_model_path = output_dir / "best_model.pth"
@@ -573,12 +602,14 @@ def train_single_seed(
         "model": args.model,
         "seed": seed,
         "best_epoch": best_epoch,
-        "best_val_macro_f1_no_null": best_val_macro_f1_no_null,
+        "best_val_selection_score": best_val_score,
+        "best_val_macro_f1_no_null": training_history["val"][best_epoch - 1]["macro_f1_no_null"],
         "best_val_macro_f1": max(record["macro_f1"] for record in training_history["val"])
         if training_history["val"]
         else 0.0,
         "test_macro_f1": test_metrics.get("macro_f1", 0.0),
         "test_macro_f1_no_null": test_metrics.get("macro_f1_no_null", 0.0),
+        "test_macro_f1_non_null_fixed": test_metrics["macro_f1_non_null_fixed"],
         "test_accuracy": test_metrics.get("accuracy", 0.0),
         "test_accuracy_no_null": test_metrics.get("accuracy_no_null", 0.0),
         "test_loss": test_metrics.get("loss", 0.0),
@@ -626,7 +657,7 @@ def train_single_seed(
     print(f"Model: {args.model}")
     print(f"Seed: {seed}")
     print(f"Best Epoch: {best_epoch}")
-    print(f"Best Val Macro F1(no-null): {best_val_macro_f1_no_null:.4f}")
+    print(f"Best Val {primary_metric_key}: {best_val_score:.4f}")
     print(f"Test Macro F1 (no-null): {test_metrics.get('macro_f1_no_null', 0.0):.4f}")
     print(f"Test Macro F1: {test_metrics.get('macro_f1', 0.0):.4f}")
     print(f"Test Accuracy: {test_metrics.get('accuracy', 0.0):.2f}%")
@@ -745,11 +776,13 @@ def train_one_epoch_gated(
 def evaluate_gated(model, data_loader, criterion, device, null_class_idx: int | None = 3):
     """Evaluate a gated model; includes entropy loss in the reported loss."""
     from sklearn.metrics import f1_score
+    from prism.training.loop import fixed_non_null_f1
 
     model.eval()
     total_loss = 0.0
     all_predictions = []
     all_labels = []
+    num_classes = 0
 
     with torch.no_grad():
         for features, labels in data_loader:
@@ -757,6 +790,7 @@ def evaluate_gated(model, data_loader, criterion, device, null_class_idx: int | 
             labels = labels.to(device)
 
             logits, entropy_loss = model(features)
+            num_classes = logits.shape[1]
             ce_loss = criterion(logits, labels)
             loss = ce_loss + entropy_loss
 
@@ -807,6 +841,7 @@ def evaluate_gated(model, data_loader, criterion, device, null_class_idx: int | 
         "accuracy": accuracy,
         "macro_f1": macro_f1,
         "macro_f1_no_null": macro_f1_no_null,
+        "macro_f1_non_null_fixed": fixed_non_null_f1(all_labels, all_predictions, num_classes, null_class_idx),
         "accuracy_no_null": accuracy_no_null,
         "predictions": all_predictions,
         "labels": all_labels,

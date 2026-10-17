@@ -26,11 +26,11 @@ import yaml
 import cv2
 
 # numpy>=2 renamed numpy.core -> numpy._core; our pkl features still reference the old path.
-sys.modules["numpy._core"] = np.core
-sys.modules["numpy._core._multiarray_umath"] = np.core._multiarray_umath
+if int(np.__version__.split(".")[0]) < 2:
+    sys.modules["numpy._core"] = np.core
+    sys.modules["numpy._core._multiarray_umath"] = np.core._multiarray_umath
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
-from modules import init, ModelLoader
 from utils.cliff_module import prepare_cliff
 
 
@@ -81,9 +81,10 @@ def dynamic_collate_fn(batch):
 class GroupRecExtractor:
     """GroupRec 1024D feature extractor (hooks past_encoder output)."""
 
-    def __init__(self, model, device):
+    def __init__(self, model, device, backbone_chunk_size=0):
         self.model = model
         self.device = device
+        self.backbone_chunk_size = backbone_chunk_size
         self.fast_path = hasattr(self.model.model, "extract_relation_features")
         self.grouprec_features_captured = []
 
@@ -190,7 +191,9 @@ class GroupRecExtractor:
                 if self.fast_path:
                     # Skip SMPL regression heads; relation features alone suffice for downstream.
                     grouprec_features = (
-                        self.model.model.extract_relation_features(data).detach().cpu().numpy()
+                        self.model.model.extract_relation_features(
+                            data, backbone_chunk_size=self.backbone_chunk_size
+                        ).detach().cpu().numpy()
                     )
                 else:
                     self.grouprec_features_captured.clear()
@@ -811,6 +814,8 @@ def main():
     grouprec_args = {}
     model = None
     if use_grouprec:
+        from modules import init, ModelLoader
+
         with config_path.open("r") as f:
             grouprec_args = yaml.safe_load(f)
 

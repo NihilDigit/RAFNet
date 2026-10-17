@@ -88,6 +88,7 @@ def evaluate(
     total_loss = 0.0
     all_preds = []
     all_labels = []
+    num_classes = 0
 
     with torch.no_grad():
         for features, labels in data_loader:
@@ -95,6 +96,7 @@ def evaluate(
             labels = labels.to(device)
 
             outputs = model(features)
+            num_classes = outputs.shape[1]
             loss = criterion(outputs, labels)
 
             total_loss += loss.item()
@@ -136,6 +138,7 @@ def evaluate(
         "macro_f1": macro_f1,
         "accuracy_no_null": accuracy_no_null,
         "macro_f1_no_null": macro_f1_no_null,
+        "macro_f1_non_null_fixed": fixed_non_null_f1(labels, preds, num_classes, null_class_idx),
         "predictions": preds,
         "labels": labels,
     }
@@ -147,6 +150,19 @@ def _safe_macro_f1(labels: np.ndarray, preds: np.ndarray) -> float:
     if labels.size == 0:
         return 0.0
     return float(f1_score(labels, preds, average="macro") * 100.0)
+
+
+def fixed_non_null_f1(labels, predictions, num_classes, null_class_idx=3):
+    """Average over a fixed class set; predicted Null remains a false negative."""
+    from sklearn.metrics import f1_score
+
+    labels, predictions = np.asarray(labels), np.asarray(predictions)
+    keep = np.ones(len(labels), dtype=bool) if null_class_idx is None else labels != null_class_idx
+    if not keep.any():
+        return 0.0
+    classes = [i for i in range(num_classes) if i != null_class_idx]
+    return float(f1_score(labels[keep], predictions[keep], labels=classes,
+                          average="macro", zero_division=0) * 100)
 
 
 __all__ = ["train_one_epoch", "evaluate"]

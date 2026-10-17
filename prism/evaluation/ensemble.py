@@ -12,6 +12,7 @@ from torch.utils.data import DataLoader
 import pickle
 
 from prism.data import DATASETS
+from prism.data.image_batches import WholeImageBatchSampler
 from prism.models import MODELS
 from prism.utils import load_config
 
@@ -65,6 +66,18 @@ def validate_and_build_dataloader(
         pass
 
     dataset = DATASETS.build(ref_ds["name"], **ref_params)
+    whole_images = any(
+        cfg.get("training", {}).get("whole_images", False)
+        or cfg.get("model", {}).get("name") == "strict_context_graph_fusion_classifier"
+        for cfg in configs
+    )
+    if whole_images:
+        if dataset.image_ids is None:
+            raise ValueError("Whole-image evaluation requires metadata.img_paths")
+        sampler = WholeImageBatchSampler(dataset.image_ids, ref.get("training", {}).get("batch_size", 256))
+        if [i for batch in sampler for i in batch] != list(range(len(dataset))):
+            raise ValueError("Whole-image evaluation requires contiguous image samples to preserve label alignment")
+        return DataLoader(dataset, batch_sampler=sampler, num_workers=0)
     loader = DataLoader(dataset, batch_size=256, shuffle=False, num_workers=0, drop_last=False)
     return loader
 
@@ -89,7 +102,13 @@ def infer_logits_for_model(
     preload_data: bool = True,
 ) -> dict[str, Any]:
     """Run inference for every seed of one model and return {'seeds', 'logits'}."""
-    model_base_dir = Path("results/training") / model_name
+    strict_graph = config.get("model", {}).get("name") == "strict_context_graph_fusion_classifier"
+    if strict_graph:
+        if not isinstance(dataloader.batch_sampler, WholeImageBatchSampler):
+            raise ValueError("Strict spatial inference requires complete-image batches")
+        # Avoid constructing a quadratic graph over the entire preloaded dataset.
+        preload_data = False
+    model_base_dir = Path(config.get("training", {}).get("output_dir", Path("results/training") / model_name))
 
     if not model_base_dir.exists():
         raise FileNotFoundError(f"Model directory not found: {model_base_dir}")
@@ -125,7 +144,7 @@ def infer_logits_for_model(
             batch_seeds.append(seed)
 
             model = build_model_from_config(config)
-            state_dict = torch.load(checkpoint_path, map_location=device)
+            state_dict = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
             model.load_state_dict(state_dict)
             model = model.to(device)
             model.eval()

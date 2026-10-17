@@ -46,6 +46,11 @@ class MultiModalDataset(Dataset):
                     data["img_uid"] = uids
 
         metadata = data.get("metadata", {}) or {}
+        paths = metadata.get("img_paths")
+        self.image_ids = None
+        if paths is not None:
+            mapping = {p: i for i, p in enumerate(dict.fromkeys(paths))}
+            self.image_ids = torch.tensor([mapping[p] for p in paths], dtype=torch.long)
         available_modalities = metadata.get("modalities")
         if available_modalities is None:
             available_modalities = [

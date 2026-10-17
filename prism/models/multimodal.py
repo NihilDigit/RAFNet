@@ -16,6 +16,7 @@ class MultiModalClassifier(nn.Module):
         dropout: float = 0.5,
         modalities: list[str] | None = None,
         input_dims: list[int] | None = None,
+        classifier_hidden_dim: int | None = None,
     ) -> None:
         super().__init__()
 
@@ -43,12 +44,13 @@ class MultiModalClassifier(nn.Module):
             offset += dim
 
         fusion_input_dim = hidden_dim * len(self.modalities)
+        classifier_hidden_dim = classifier_hidden_dim or hidden_dim
         self.fusion = nn.Sequential(
-            nn.Linear(fusion_input_dim, hidden_dim),
-            nn.BatchNorm1d(hidden_dim),
+            nn.Linear(fusion_input_dim, classifier_hidden_dim),
+            nn.BatchNorm1d(classifier_hidden_dim),
             nn.ReLU(inplace=True),
             nn.Dropout(dropout),
-            nn.Linear(hidden_dim, num_classes),
+            nn.Linear(classifier_hidden_dim, num_classes),
         )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:

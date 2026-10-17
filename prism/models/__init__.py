@@ -2,12 +2,18 @@ from .multimodal import MultiModalClassifier
 from .gated import GatedFusionClassifier
 from .disentangled import DisentangledGatedFusionClassifier
 from .context_graph import ContextGraphFusionClassifier
+from .strict_context_graph import StrictContextGraphFusionClassifier
 from .bc_spatial import DisentangledSpatialGraphFusionClassifier
 from .ccsg import ClassConditionedSpatialGatedFusionClassifier
 from .cross_attention import CrossAttentionFusionClassifier
 from prism.utils import Registry
 
 MODELS = Registry("model")
+
+
+@MODELS.register("strict_context_graph_fusion_classifier")
+def build_strict_context_graph_fusion_classifier(**kwargs):
+    return StrictContextGraphFusionClassifier(**kwargs)
 
 
 @MODELS.register("multimodal_classifier")

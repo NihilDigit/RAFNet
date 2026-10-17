@@ -25,7 +25,7 @@ class relation(relation_head):
             update_config(cfg, config_file)
             self.backbone = HighResolutionNet(cfg)
 
-    def extract_relation_features(self, data):
+    def extract_relation_features(self, data, backbone_chunk_size=0):
         """Extract relation-aware 1024D features without running regression heads.
 
         RAFNet-specific fast path: bypasses pose/shape/camera regression and SMPL
@@ -38,7 +38,12 @@ class relation(relation_head):
 
         features = torch.zeros((batch_size * agent_num, 2048), device=data['img'].device, dtype=data['img'].dtype)
         valid_imgs = data['img'].reshape(batch_size * agent_num, 3, 256, 192)[valid == 1]
-        features[valid == 1] = self.backbone(valid_imgs)
+        if backbone_chunk_size:
+            features[valid == 1] = torch.cat([
+                self.backbone(chunk) for chunk in valid_imgs.split(backbone_chunk_size)
+            ])
+        else:
+            features[valid == 1] = self.backbone(valid_imgs)
 
         center = data['center'].reshape(batch_size * agent_num, -1)
         scale = data['scale'].reshape(batch_size * agent_num,)

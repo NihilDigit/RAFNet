@@ -1,0 +1,71 @@
+class_weights:
+  method: log_balanced
+  null_weight_factor: 0.1
+datasets:
+  test:
+    name: multimodal_features
+    params:
+      features_path: output/paper_features/test_features_with_context.pkl
+      modalities: &id001
+      - grouprec_3d
+      - convnext
+  train:
+    name: multimodal_features
+    params:
+      features_path: output/paper_features/train_features_with_context.pkl
+      modalities: *id001
+  val:
+    name: multimodal_features
+    params:
+      features_path: output/paper_features/val_features_with_context.pkl
+      modalities: *id001
+loss:
+  name: focal
+  params:
+    gamma: 1.5
+    label_smoothing: 0.1
+    num_classes: 5
+model:
+  name: gated_fusion_classifier
+  params:
+    dropout: 0.3
+    entropy_weight: 0.01
+    gate_dropout: 0.1
+    gate_temperature: 1.0
+    hidden_dim: 256
+    input_dims:
+    - 78
+    - 1024
+    modalities: *id001
+    num_classes: 5
+optimizer:
+  name: adamw
+  params:
+    lr: 0.001
+    weight_decay: 0.001
+scheduler:
+  name: reduce_on_plateau
+  params:
+    factor: 0.5
+    mode: max
+    patience: 10
+training:
+  batch_size: 128
+  grad_clip: 1.0
+  independent_data_order: true
+  label_names:
+  - Bowing Head
+  - Listening
+  - Reading/Writing
+  - 'Null'
+  - Using Phone
+  num_epochs: 100
+  num_workers: 0
+  output_dir: results/paper/joints_gated
+  seeds:
+  - 41
+  - 42
+  - 43
+  - 44
+  - 45
+  selection_metric: macro_f1_non_null_fixed

@@ -166,6 +166,11 @@ cython_debug/
 
 # Pixi environments
 .pixi/
+.venv*/
+.tmp/
+.colab-private/
+.tools/
+data/pretrained/
 
 # Training outputs and cached features
 results/
