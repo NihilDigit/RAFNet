@@ -27,6 +27,9 @@ python prism/scripts/train.py --model paper/rafnet --seeds 41,42,43,44,45 --gpu 
 
 These use the existing training driver, 100 epochs, AdamW, and validation-based
 checkpoint selection. Outputs go to `results/paper/<model>/seed_<seed>/`.
+Cross-backbone frozen ViT-B/16 ablations (`grouprec_vit_gated`,
+`grouprec_vit_gated_whole`, `grouprec_vit_rafnet`) use the same driver and cached
+feature files under `prism/configs/paper/`.
 The experiments used Python 3.12 and PyTorch 2.8 with CUDA 12.8.
 The original `pixi.toml` describes the Linux v1 environment; it is not a lockfile
 for this newer experiment environment.
@@ -44,8 +47,8 @@ python prism/scripts/summarize_paper.py --predictions results/paper_predictions
 
 The script needs NumPy and writes `main.csv` and `per_class.csv` under
 `results/paper_tables/`. It summarizes the runs present and includes the seed
-count in `main.csv`. A single run has an empty SD field. For the full main table,
-the eight repeated configurations use seeds 41–45; EduYOLO adapted uses seed 42.
+count in `main.csv`. A single run has an empty SD field. For the main table,
+all eight configurations use seeds 41–45.
 
 | Metric | Instances | Classes averaged |
 |---|---|---|
@@ -73,7 +76,7 @@ tar -xzf rafnet_v2_scb3u.tar.gz
 |---|---|
 | `rafnet_v2_features.tar.gz` | NCST train/validation/test features for six representations, labels, boxes and opaque image/group IDs; extracts to `output/paper_features/` |
 | `rafnet_v2_checkpoints.tar.gz` | 100 checkpoints: 20 cached-feature configurations, seeds 41–45; extracts to `results/paper/` |
-| `rafnet_v2_predictions.tar.gz` | NCST fixed predictions for 116 trained runs plus five feature-perturbation conditions, including ViT and EduYOLO comparisons; extracts to `results/paper_predictions/` |
+| `rafnet_v2_predictions.tar.gz` | NCST fixed predictions for trained runs plus five feature-perturbation conditions, including the fine-tuned ViT-B/16 comparison; extracts to `results/paper_predictions/` |
 | `rafnet_v2_scb3u.tar.gz` | SCB3-U features, 15 ConvNeXt/Gated/RAFNet checkpoints and 16 prediction runs; extracts to `output/scb_features/` and `results/` |
 
 Images, original file paths, classroom names, recording dates, and upstream

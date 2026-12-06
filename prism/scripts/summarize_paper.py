@@ -7,7 +7,7 @@ import numpy as np
 
 CLASSES = ["Bowing Head", "Listening", "Reading/Writing", "Null", "Using Phone"]
 MODELS = ["grouprec_only", "convnext", "hrnet_gated", "mlp", "cross_attention",
-          "gated", "spatial", "vit_finetuned", "eduyolo_adapted"]
+          "gated", "spatial", "vit_finetuned"]
 
 
 def scores(labels, logits, dataset="ncst"):

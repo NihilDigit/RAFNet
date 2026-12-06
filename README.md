@@ -1,6 +1,6 @@
 # RAFNet
 
-**Fusing pretrained person and appearance features for dense classroom behavior recognition.**
+**Adaptive relational-appearance fusion for student behavior recognition in dense classroom scenes.**
 
 This repository provides the official implementation of RAFNet, associated with
 our manuscript submitted to *The Visual Computer*.
@@ -16,8 +16,7 @@ The implementation lives in `prism/`, the project's earlier development name.
 
 NCST primary F4 is Macro F1 over the fixed four target behaviors after excluding
 true Null instances. Predictions of Null on target instances still count as
-errors. Values below are mean ± population SD over seeds 41–45, except the
-single-seed EduYOLO adaptation.
+errors. Values below are mean ± population SD over seeds 41–45.
 
 | Model | Encoder training | NCST F4 (%) | NCST F5 (%) |
 |---|---|---:|---:|
@@ -25,7 +24,6 @@ single-seed EduYOLO adaptation.
 | Gated | Frozen | 62.73 ± 0.96 | 49.19 ± 0.82 |
 | RAFNet (Gated + Spatial) | Frozen | 63.35 ± 1.42 | 49.56 ± 1.11 |
 | ViT-B/16 | Fine-tuned | 63.42 ± 0.87 | 50.76 ± 0.97 |
-| EduYOLO adapted | Trained from scratch | 50.51 | 41.75 |
 
 RAFNet minus ConvNeXt has a mean F4 difference of 3.19 percentage points and a
 paired classroom–date bootstrap 95% interval of [−0.05, 7.27]. Spatial minus Gated
